@@ -1,8 +1,10 @@
 """tools/causality_check.py: delete-the-future and start-later probes, on synthetic multi-day data."""
 from __future__ import annotations
 
+import gc
 import random
 import sys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +73,31 @@ def cat():
 def run(factory, cat, **kw):
     return CC.truncation_invariance(factory, "20260202", "20260206",
                                     base_catalog=cat, **kw)
+
+
+# ---------------------------------------------------------------- memory
+
+def test_run_traced_frees_the_finished_run_before_returning(cat):
+    """The trace hooks tie each finished Backtest, with every day it loaded, into
+    a reference cycle. Automatic collection counts objects, not bytes, so real
+    ranges piled up run on run until the OOM killer. Off here so it cannot help."""
+    made = []
+
+    def factory():
+        s = CleanSma()
+        made.append(weakref.ref(s))
+        return s
+
+    day = cat.load_day("MNQ", "20260203")
+    gc.disable()
+    try:
+        trace = CC.run_traced(factory, "20260202", "20260206", base_catalog=cat,
+                              cut=("20260203", int(day.ts[len(day) // 2])))
+        alive = made[0]() is not None
+    finally:
+        gc.enable()
+    assert trace.bars                     # the trace itself survives the release
+    assert not alive
 
 
 # ---------------------------------------------------------------- truncation

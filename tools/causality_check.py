@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import io
 import random
 import sys
@@ -247,6 +248,17 @@ def run_traced(factory, start, end, base_catalog=None, cut: tuple | None = None,
                **bt_kwargs) -> Trace:
     """One backtest with tracing. cut = (date, ts_ns) deletes ticks after ts_ns
     on `date` and drops later days; the run ends at that date."""
+    try:
+        return _run_traced(factory, start, end, base_catalog, cut, **bt_kwargs)
+    finally:
+        # the trace hooks tie the finished Backtest, and every day it loaded,
+        # into a reference cycle. Collect it here, once its frame is gone:
+        # automatic collection counts objects, not bytes, so on real ranges the
+        # runs piled up until the OOM killer ended the check
+        gc.collect()
+
+
+def _run_traced(factory, start, end, base_catalog, cut, **bt_kwargs) -> Trace:
     bt_kwargs.setdefault("prop", None)
     strat = factory()
     cut_date = cut[0] if cut else None
